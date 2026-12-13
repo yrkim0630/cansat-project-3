@@ -1,0 +1,2075 @@
+<!DOCTYPE html>
+<html lang="ko" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CANSAT TELEMETRY // 3D ATTITUDE & SENSOR MONITOR</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js" onerror="window.__THREE_LOAD_FAILED__ = true;"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+            mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'monospace']
+          },
+          colors: {
+            void: '#070b14',
+            panel: '#0d1424',
+            panelAlt: '#111b30',
+            line: '#1e2c47',
+            cyanGlow: '#22d3ee',
+            amberGlow: '#fbbf24',
+            emeraldGlow: '#34d399',
+            roseGlow: '#fb7185'
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      background-color: #070b14;
+      color: #e2e8f0;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      overflow-x: hidden;
+    }
+    .mono {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    /* Custom subtle aerospace scrollbars */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #0a101d;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #233352;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #334a75;
+    }
+    .hud-grid-bg {
+      background-image:
+        linear-gradient(to right, rgba(34, 211, 238, 0.04) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(34, 211, 238, 0.04) 1px, transparent 1px);
+      background-size: 28px 28px;
+    }
+    canvas {
+      display: block;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col bg-void text-slate-100 selection:bg-cyan-500/30 selection:text-cyan-200">
+
+  <!-- Toast / Alert Banner (No native alert/confirm) -->
+  <div id="toastContainer" class="fixed top-16 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none"></div>
+
+  <!-- 1. TOP MISSION CONTROL BAR -->
+  <header class="sticky top-0 z-30 border-b border-line bg-panel/95 backdrop-blur-md">
+    <div class="max-w-[1680px] mx-auto px-3 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+      <!-- Brand & Connection Status -->
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="flex items-center gap-2">
+          <span class="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-cyan-500/15 border border-cyan-400/40 text-cyan-300 font-mono text-xs font-bold shadow-[0_0_16px_rgba(34,211,238,0.2)]">
+            CS
+          </span>
+          <div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <h1 class="mono text-xs sm:text-sm font-bold tracking-wider text-cyan-300">
+                CANSAT TELEMETRY // 3D ATTITUDE &amp; SENSOR MONITOR
+              </h1>
+              <span id="phaseBadge" class="px-2 py-0.5 rounded-full text-[11px] font-semibold border bg-slate-800/90 text-slate-200 border-slate-600">
+                대기
+              </span>
+            </div>
+            <p class="text-[11px] text-slate-400 truncate">
+              Arduino Nano · MPU6050 · BMP280 · GY-NEO6M · PM · HC-12 / USB Serial
+            </p>
+          </div>
+        </div>
+
+        <!-- Connection Badge -->
+        <div id="connBadge" class="hidden md:flex items-center gap-2 px-2.5 py-1 rounded-full text-xs font-mono border border-amber-500/30 bg-amber-500/10 text-amber-300">
+          <span id="connDot" class="h-2 w-2 rounded-full bg-amber-400 animate-pulse"></span>
+          <span id="connText">SIMULATION ACTIVE</span>
+        </div>
+      </div>
+
+      <!-- Controls -->
+      <div class="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+        <!-- Web Serial Connect / Disconnect -->
+        <button
+          id="btnSerialToggle"
+          type="button"
+          class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-cyan-500 hover:bg-cyan-400 text-slate-950 transition shadow-[0_0_15px_rgba(34,211,238,0.28)] flex items-center gap-1.5 cursor-pointer"
+          title="USB 시리얼로 아두이노 나노 연결"
+        >
+          <span id="serialBtnIcon">🔌</span>
+          <span id="serialBtnLabel">시리얼 연결</span>
+        </button>
+
+        <!-- Mode Selector: 실시간 비행 시뮬레이션 / 데모 데이터 -->
+        <div class="inline-flex rounded-lg bg-panelAlt border border-line p-0.5 text-xs">
+          <button
+            id="btnModeFlight"
+            type="button"
+            class="px-2.5 py-1 rounded-md font-medium bg-cyan-500/20 text-cyan-300 border border-cyan-400/40 transition cursor-pointer"
+          >
+            실시간 비행 시뮬레이션
+          </button>
+          <button
+            id="btnModeDemo"
+            type="button"
+            class="px-2.5 py-1 rounded-md font-medium text-slate-400 hover:text-slate-200 border border-transparent transition cursor-pointer"
+          >
+            데모 데이터
+          </button>
+        </div>
+
+        <!-- Pause / Resume -->
+        <button
+          id="btnPauseToggle"
+          type="button"
+          class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-panelAlt hover:bg-slate-800 border border-line text-slate-200 transition flex items-center gap-1 cursor-pointer"
+        >
+          <span id="pauseIcon">⏸</span>
+          <span id="pauseLabel">일시정지</span>
+        </button>
+
+        <!-- Restart Simulation -->
+        <button
+          id="btnRestartSim"
+          type="button"
+          class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-panelAlt hover:bg-slate-800 border border-line text-slate-300 hover:text-cyan-300 transition cursor-pointer"
+          title="시뮬레이션 궤도 및 타이머 초기화"
+        >
+          ↻ 리셋
+        </button>
+
+        <!-- CSV Export -->
+        <button
+          id="btnExportCsv"
+          type="button"
+          class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-emerald-300 transition flex items-center gap-1 cursor-pointer"
+        >
+          <span>⬇</span>
+          <span>CSV 저장</span>
+        </button>
+
+        <!-- Sketch & GitHub Pages Guide Modal Trigger -->
+        <button
+          id="btnOpenGuide"
+          type="button"
+          class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-panelAlt hover:bg-slate-800 border border-line text-amber-300 hover:border-amber-400/50 transition flex items-center gap-1 cursor-pointer"
+        >
+          <span>⚙</span>
+          <span>스케치·배포 안내</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Compact Web Serial Hint Strip -->
+    <div id="serialNoticeBar" class="border-t border-line/70 bg-slate-950/70 px-3 sm:px-5 py-1.5 text-[11px] text-slate-400 flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-2 flex-wrap">
+        <span class="text-cyan-300 font-semibold">Web Serial 안내:</span>
+        <span>Chrome / Edge 데스크톱 환경에서 <strong class="text-slate-200">HTTPS</strong> 또는 <strong class="text-slate-200">localhost</strong>(GitHub Pages 포함)로 접속 시 USB 직렬 포트를 직접 읽을 수 있습니다.</span>
+      </div>
+      <div class="mono text-[11px] text-slate-400 flex items-center gap-3">
+        <span>PORT: <strong id="portNameDisplay" class="text-slate-200">NONE (SIM)</strong></span>
+        <span>BAUD: <select id="baudSelect" class="bg-panelAlt border border-line rounded px-1.5 py-0.5 text-cyan-300 text-[11px] focus:outline-none focus:border-cyan-400">
+          <option value="9600" selected>9600</option>
+          <option value="115200">115200</option>
+          <option value="57600">57600</option>
+        </select></span>
+      </div>
+    </div>
+  </header>
+
+  <!-- MAIN WORKSPACE -->
+  <main class="flex-1 max-w-[1680px] w-full mx-auto p-3 sm:p-4 space-y-4">
+
+    <!-- Top Split: Left/Center 3D Viewport + Right Telemetry Cards -->
+    <div class="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
+
+      <!-- 2. LEFT / CENTER 3D VIEWPORT (7 cols on XL) -->
+      <section class="xl:col-span-7 flex flex-col rounded-2xl border border-line bg-panel overflow-hidden shadow-xl">
+        <div class="px-4 py-3 border-b border-line flex flex-wrap items-center justify-between gap-2 bg-panelAlt/60">
+          <div>
+            <div class="flex items-center gap-2">
+              <span class="h-2 w-2 rounded-full bg-cyan-400"></span>
+              <h2 class="text-sm font-bold text-slate-100">3D 자세(MPU6050) &amp; 비행 궤적 뷰포트</h2>
+            </div>
+            <p class="text-[11px] text-slate-400 mt-0.5">
+              마우스 드래그: 카메라 회전 · 휠: 줌 · 우클릭 드래그: 패닝 · 캔샛 원통 자세 및 3D 경로 추적
+            </p>
+          </div>
+
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <button id="btnCamIso" type="button" class="px-2 py-1 rounded-md text-[11px] font-mono bg-slate-800 hover:bg-slate-700 border border-slate-600/70 text-cyan-300 cursor-pointer">
+              3D 뷰 리셋
+            </button>
+            <button id="btnCamTop" type="button" class="px-2 py-1 rounded-md text-[11px] font-mono bg-slate-800 hover:bg-slate-700 border border-slate-600/70 text-slate-300 cursor-pointer">
+              상단(XY)
+            </button>
+            <button id="btnCamSide" type="button" class="px-2 py-1 rounded-md text-[11px] font-mono bg-slate-800 hover:bg-slate-700 border border-slate-600/70 text-slate-300 cursor-pointer">
+              측면(XZ)
+            </button>
+            <button id="btnClearTrail" type="button" class="px-2 py-1 rounded-md text-[11px] font-mono bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/40 text-rose-300 cursor-pointer">
+              궤적 지우기
+            </button>
+          </div>
+        </div>
+
+        <!-- Three.js Canvas Container -->
+        <div id="threeContainer" class="relative w-full h-[390px] sm:h-[460px] xl:h-[520px] hud-grid-bg select-none">
+          <canvas id="threeCanvas" class="w-full h-full"></canvas>
+
+          <!-- Top-Left HUD Overlay inside 3D Viewport -->
+          <div class="absolute top-3 left-3 pointer-events-none flex flex-col gap-1.5 bg-void/80 backdrop-blur-sm border border-line/90 rounded-xl px-3 py-2 text-[11px] mono">
+            <div class="flex items-center gap-3">
+              <span class="text-rose-400 font-semibold">X (Roll): <strong id="hudRoll" class="text-white">0.0°</strong></span>
+              <span class="text-emerald-400 font-semibold">Y (Pitch): <strong id="hudPitch" class="text-white">0.0°</strong></span>
+              <span class="text-cyan-300 font-semibold">Z (Yaw): <strong id="hudYaw" class="text-white">0.0°</strong></span>
+            </div>
+            <div class="flex items-center gap-3 text-slate-300">
+              <span>ALT: <strong id="hudAlt" class="text-amber-300">0.0 m</strong></span>
+              <span>EAST: <strong id="hudEast" class="text-slate-100">0.0 m</strong></span>
+              <span>NORTH: <strong id="hudNorth" class="text-slate-100">0.0 m</strong></span>
+            </div>
+          </div>
+
+          <!-- Top-Right Legend -->
+          <div class="absolute top-3 right-3 pointer-events-none hidden sm:flex flex-col gap-1 bg-void/80 backdrop-blur-sm border border-line/90 rounded-xl px-3 py-2 text-[10px] mono">
+            <div class="flex items-center gap-2">
+              <span class="inline-block w-3 h-0.5 bg-rose-400"></span>
+              <span class="text-slate-300">+X Roll Axis</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <span class="inline-block w-3 h-0.5 bg-emerald-400"></span>
+              <span class="text-slate-300">+Y Vertical / Pitch</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <span class="inline-block w-3 h-0.5 bg-cyan-400"></span>
+              <span class="text-slate-300">+Z Yaw / Nose Axis</span>
+            </div>
+            <div class="flex items-center gap-2 pt-0.5 border-t border-slate-800">
+              <span class="inline-block w-3 h-1 rounded bg-amber-400"></span>
+              <span class="text-amber-200">3D Flight Trajectory</span>
+            </div>
+          </div>
+
+          <!-- Bottom-Left Flight Timer & Filter Info -->
+          <div class="absolute bottom-3 left-3 pointer-events-none bg-void/80 backdrop-blur-sm border border-line/90 rounded-xl px-3 py-1.5 text-[11px] mono flex items-center gap-4">
+            <span>T+ <strong id="missionClock" class="text-cyan-300">00:00.0</strong></span>
+            <span>FILTER: <strong class="text-emerald-300">COMPLEMENTARY + QUATERNION</strong></span>
+            <span>POINTS: <strong id="trailCount" class="text-amber-300">0</strong></span>
+          </div>
+
+          <!-- Fallback Notice if Three.js CDN Fails -->
+          <div id="threeFallback" class="hidden absolute inset-0 flex items-center justify-center p-6 bg-panel/95 text-center">
+            <div class="max-w-md space-y-2">
+              <p class="text-sm font-bold text-amber-300">3D WebGL 뷰어를 불러오지 못했습니다</p>
+              <p class="text-xs text-slate-400 leading-relaxed">
+                네트워크 방화벽이나 CDN 차단으로 Three.js 스크립트가 로드되지 않았을 수 있습니다. 우측 텔레메트리 카드와 실시간 차트, 시리얼 모니터는 정상 작동합니다.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. RIGHT TELEMETRY CARDS GRID (5 cols on XL) -->
+      <section class="xl:col-span-5 grid grid-cols-1 sm:grid-cols-2 gap-3.5 content-start">
+
+        <!-- Card 1: BMP280 Barometer & Altitude -->
+        <article class="rounded-2xl border border-line bg-panel p-4 flex flex-col justify-between shadow-lg">
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-xs font-bold uppercase tracking-wider text-cyan-300">BMP280 · 기압/고도</span>
+            <span class="text-[11px] mono px-2 py-0.5 rounded bg-cyan-500/10 text-cyan-300 border border-cyan-500/25">I2C</span>
+          </div>
+          <div class="grid grid-cols-3 gap-2 my-1">
+            <div>
+              <div class="text-[11px] text-slate-400">고도 (ALT)</div>
+              <div id="valAlt" class="mono text-lg sm:text-xl font-bold text-white">0.0<span class="text-xs text-slate-400 ml-0.5">m</span></div>
+            </div>
+            <div>
+              <div class="text-[11px] text-slate-400">기압 (PRES)</div>
+              <div id="valPres" class="mono text-base sm:text-lg font-semibold text-cyan-200">1013.2<span class="text-[10px] text-slate-400 ml-0.5">hPa</span></div>
+            </div>
+            <div>
+              <div class="text-[11px] text-slate-400">온도 (TEMP)</div>
+              <div id="valTemp" class="mono text-base sm:text-lg font-semibold text-amber-300">21.5<span class="text-[10px] text-slate-400 ml-0.5">°C</span></div>
+            </div>
+          </div>
+          <div class="mt-2 pt-2 border-t border-line/70 flex items-center justify-between text-[11px] mono text-slate-400">
+            <span>수직속도: <strong id="valClimbRate" class="text-slate-200">0.0 m/s</strong></span>
+            <span>최대고도: <strong id="valMaxAlt" class="text-amber-300">0.0 m</strong></span>
+          </div>
+        </article>
+
+        <!-- Card 2: MPU6050 IMU & Attitude -->
+        <article class="rounded-2xl border border-line bg-panel p-4 flex flex-col justify-between shadow-lg">
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-xs font-bold uppercase tracking-wider text-emerald-300">MPU6050 · 6축 IMU/자세</span>
+            <span class="text-[11px] mono px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-300 border border-emerald-500/25">6-DOF</span>
+          </div>
+          <div class="space-y-1.5 text-[11px] mono">
+            <div class="flex items-center justify-between">
+              <span class="text-slate-400">ACCEL (G)</span>
+              <span id="valAccelG" class="text-slate-100">X:0.00 Y:0.00 Z:1.00</span>
+            </div>
+            <div class="flex items-center justify-between">
+              <span class="text-slate-400">GYRO (°/s)</span>
+              <span id="valGyro" class="text-slate-200">X:0.0 Y:0.0 Z:0.0</span>
+            </div>
+            <div class="flex items-center justify-between pt-1 border-t border-line/60">
+              <span class="text-slate-400">R / P / Y</span>
+              <span id="valRpy" class="text-emerald-300 font-semibold">0.0° / 0.0° / 0.0°</span>
+            </div>
+          </div>
+          <div class="mt-2 pt-2 border-t border-line/70 flex items-center justify-between text-[11px] mono text-slate-400">
+            <span>합성 가속도</span>
+            <strong id="valGMag" class="text-white">1.00 G (9.81 m/s²)</strong>
+          </div>
+        </article>
+
+        <!-- Card 3: GY-NEO6M GPS -->
+        <article class="rounded-2xl border border-line bg-panel p-4 flex flex-col justify-between shadow-lg">
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-xs font-bold uppercase tracking-wider text-sky-300">GY-NEO6M · GPS 위치</span>
+            <span id="gpsFixBadge" class="text-[11px] mono px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">3D FIX</span>
+          </div>
+          <div class="space-y-1 text-[11px] mono">
+            <div class="flex items-center justify-between">
+              <span class="text-slate-400">위도 (LAT)</span>
+              <span id="valLat" class="text-white font-semibold">37.566500°</span>
+            </div>
+            <div class="flex items-center justify-between">
+              <span class="text-slate-400">경도 (LON)</span>
+              <span id="valLon" class="text-white font-semibold">126.978000°</span>
+            </div>
+            <div class="flex items-center justify-between">
+              <span class="text-slate-400">GPS 고도 / 속도</span>
+              <span id="valGpsAltSpd" class="text-sky-200">42.0 m · 0.0 m/s</span>
+            </div>
+          </div>
+          <div class="mt-2 pt-2 border-t border-line/70 flex items-center justify-between text-[11px] mono text-slate-400">
+            <span>위성 수 (SAT)</span>
+            <strong id="valSat" class="text-sky-300">09 SATS</strong>
+          </div>
+        </article>
+
+        <!-- Card 4: Particulate Matter (PM1.0 / PM2.5 / PM10) -->
+        <article class="rounded-2xl border border-line bg-panel p-4 flex flex-col justify-between shadow-lg">
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-xs font-bold uppercase tracking-wider text-amber-300">미세먼지 · PM 센서</span>
+            <span id="pmAirGrade" class="text-[11px] mono px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">좋음</span>
+          </div>
+          <div class="grid grid-cols-3 gap-2 my-1 text-center">
+            <div class="rounded-lg bg-panelAlt border border-line/80 py-1.5 px-1">
+              <div class="text-[10px] text-slate-400">PM1.0</div>
+              <div id="valPm1" class="mono text-sm font-bold text-slate-100">8.2</div>
+              <div class="text-[9px] text-slate-500">µg/m³</div>
+            </div>
+            <div class="rounded-lg bg-panelAlt border border-line/80 py-1.5 px-1">
+              <div class="text-[10px] text-amber-300">PM2.5</div>
+              <div id="valPm25" class="mono text-sm font-bold text-amber-300">14.5</div>
+              <div class="text-[9px] text-slate-500">µg/m³</div>
+            </div>
+            <div class="rounded-lg bg-panelAlt border border-line/80 py-1.5 px-1">
+              <div class="text-[10px] text-slate-400">PM10</div>
+              <div id="valPm10" class="mono text-sm font-bold text-slate-100">21.0</div>
+              <div class="text-[9px] text-slate-500">µg/m³</div>
+            </div>
+          </div>
+          <div class="mt-2 pt-2 border-t border-line/70 flex items-center justify-between text-[11px] mono text-slate-400">
+            <span>대기 에어로졸 프로파일</span>
+            <span class="text-slate-300">1 Hz</span>
+          </div>
+        </article>
+
+        <!-- Card 5: Battery & Link Rate (Span 2 cols) -->
+        <article class="sm:col-span-2 rounded-2xl border border-line bg-panel p-4 shadow-lg">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+            <div class="flex items-center gap-2">
+              <span class="text-xs font-bold uppercase tracking-wider text-purple-300">전원 &amp; 텔레메트리 링크 상태</span>
+              <span id="sourceBadge" class="text-[11px] mono px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+                SIMULATOR
+              </span>
+            </div>
+            <div class="mono text-xs text-slate-300">
+              패킷 수신률: <strong id="valPacketRate" class="text-cyan-300">10.0 Hz</strong> · 총 패킷: <strong id="valPacketCount" class="text-white">0</strong>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
+            <div class="sm:col-span-2 space-y-1.5">
+              <div class="flex items-center justify-between text-xs mono">
+                <span class="text-slate-400">배터리 전압 (3.7V LiPo / 18650 1S)</span>
+                <span class="text-white font-bold">
+                  <span id="valBattV">4.12</span> V (<span id="valBattPct" class="text-emerald-300">92%</span>)
+                </span>
+              </div>
+              <div class="w-full h-2.5 rounded-full bg-slate-800 overflow-hidden border border-slate-700/80">
+                <div id="battBar" class="h-full bg-gradient-to-r from-emerald-400 to-cyan-400 transition-all duration-300" style="width: 92%;"></div>
+              </div>
+            </div>
+
+            <div class="rounded-xl bg-panelAlt border border-line/80 px-3 py-2 text-[11px] mono flex items-center justify-between sm:flex-col sm:items-start sm:justify-center gap-0.5">
+              <span class="text-slate-400">최종 패킷 시각</span>
+              <span id="valLastTs" class="text-slate-200 font-semibold">--:--:--.---</span>
+            </div>
+          </div>
+        </article>
+
+      </section>
+    </div>
+
+    <!-- 4. REAL-TIME CHARTS ROW (Altitude & PM2.5 / Attitude) -->
+    <section class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <!-- Chart 1: Altitude & Climb/Descent -->
+      <div class="rounded-2xl border border-line bg-panel p-4 shadow-lg">
+        <div class="flex items-center justify-between mb-2">
+          <div>
+            <h3 class="text-sm font-bold text-slate-100">실시간 고도 프로파일 (BMP280 Altitude)</h3>
+            <p class="text-[11px] text-slate-400">상승·정점·낙하·착지 구간별 고도 변화 (최근 120 샘플)</p>
+          </div>
+          <span class="mono text-xs text-cyan-300 font-semibold" id="chartAltReadout">0.0 m</span>
+        </div>
+        <div class="w-full h-44 rounded-xl bg-void/70 border border-line/80 overflow-hidden">
+          <canvas id="altChartCanvas" class="w-full h-full"></canvas>
+        </div>
+      </div>
+
+      <!-- Chart 2: PM2.5 & Roll/Pitch Attitude -->
+      <div class="rounded-2xl border border-line bg-panel p-4 shadow-lg">
+        <div class="flex items-center justify-between mb-2">
+          <div>
+            <h3 class="text-sm font-bold text-slate-100">미세먼지(PM2.5) &amp; 자세(Roll / Pitch) 추이</h3>
+            <p class="text-[11px] text-slate-400">
+              <span class="text-amber-300">■ PM2.5 (µg/m³)</span> ·
+              <span class="text-rose-400">■ Roll (°)</span> ·
+              <span class="text-emerald-400">■ Pitch (°)</span>
+            </p>
+          </div>
+          <span class="mono text-xs text-amber-300 font-semibold" id="chartPmReadout">PM2.5: 14.5</span>
+        </div>
+        <div class="w-full h-44 rounded-xl bg-void/70 border border-line/80 overflow-hidden">
+          <canvas id="pmAttChartCanvas" class="w-full h-full"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. SERIAL & PACKET CONSOLE + QUICK PARSER TESTER -->
+    <section class="rounded-2xl border border-line bg-panel p-4 shadow-lg">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <div>
+          <h3 class="text-sm font-bold text-slate-100">시리얼 &amp; 패킷 콘솔 (CSV / JSON / NMEA 파서)</h3>
+          <p class="text-[11px] text-slate-400">
+            아두이노 나노 시리얼 출력 또는 텔레메트리 프레임을 실시간으로 표시하고 수동 패킷 주입 테스트도 가능합니다.
+          </p>
+        </div>
+
+        <div class="flex items-center gap-2 flex-wrap">
+          <label class="inline-flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer select-none">
+            <input id="chkAutoScroll" type="checkbox" checked class="rounded border-slate-600 bg-slate-800 text-cyan-400 focus:ring-0" />
+            <span>자동 스크롤</span>
+          </label>
+          <button id="btnInjectSample" type="button" class="px-2.5 py-1 rounded-lg text-xs font-medium bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/35 text-cyan-300 transition cursor-pointer">
+            샘플 패킷 주입
+          </button>
+          <button id="btnClearConsole" type="button" class="px-2.5 py-1 rounded-lg text-xs font-medium bg-panelAlt hover:bg-slate-800 border border-line text-slate-300 transition cursor-pointer">
+            콘솔 지우기
+          </button>
+        </div>
+      </div>
+
+      <!-- Log Stream -->
+      <div id="serialConsole" class="h-44 overflow-y-auto rounded-xl bg-void border border-line p-3 mono text-[11px] leading-relaxed space-y-1">
+        <div class="text-cyan-400">[SYSTEM] CanSat Mission Control 초기화 완료. 시뮬레이션 모드로 대기 중입니다.</div>
+      </div>
+
+      <!-- Manual Line Input -->
+      <form id="manualPacketForm" class="mt-2.5 flex flex-col sm:flex-row gap-2">
+        <input
+          id="manualPacketInput"
+          type="text"
+          placeholder="CSV 예: 142.5,996.2,18.4,0.12,-0.08,0.98,1.5,-2.1,0.4,8.2,-4.6,35.0,37.5668,126.9784,142.5,9,9.4,16.8,24.2,4.05"
+          class="flex-1 rounded-lg bg-void border border-line px-3 py-1.5 text-xs mono text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-cyan-400"
+        />
+        <button
+          type="submit"
+          class="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 border border-slate-600 text-cyan-300 transition cursor-pointer"
+        >
+          패킷 파싱 실행
+        </button>
+      </form>
+    </section>
+
+  </main>
+
+  <!-- 6. ARDUINO NANO SKETCH & GITHUB PAGES GUIDE MODAL -->
+  <div id="guideModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 backdrop-blur-sm p-3 sm:p-6">
+    <div class="bg-panel border border-line rounded-2xl max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
+      <div class="px-5 py-3.5 border-b border-line flex items-center justify-between bg-panelAlt">
+        <div>
+          <h2 class="text-sm sm:text-base font-bold text-cyan-300">아두이노 나노 스케치 &amp; GitHub Pages 배포 가이드</h2>
+          <p class="text-[11px] text-slate-400">프레임 포맷: ALT,PRES,TEMP,AX,AY,AZ,GX,GY,GZ,ROLL,PITCH,YAW,LAT,LON,GPS_ALT,SAT,PM1,PM25,PM10,BATT_V</p>
+        </div>
+        <button id="btnCloseGuide" type="button" class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600 cursor-pointer">
+          닫기 ✕
+        </button>
+      </div>
+
+      <div class="p-5 overflow-y-auto space-y-5 text-xs leading-relaxed text-slate-300">
+        <!-- GitHub Pages Steps -->
+        <div class="rounded-xl bg-panelAlt border border-line p-4 space-y-2">
+          <h3 class="text-sm font-bold text-emerald-300">1. GitHub Pages 배포 절차</h3>
+          <ol class="list-decimal list-inside space-y-1 text-slate-300">
+            <li>GitHub에서 새 저장소(예: <code class="mono text-cyan-300">cansat-telemetry</code>)를 생성합니다.</li>
+            <li>이 단일 HTML 파일을 <code class="mono text-cyan-300">index.html</code> 이름으로 저장소 루트에 업로드(커밋)합니다.</li>
+            <li>저장소 <strong>Settings → Pages</strong>에서 <em>Deploy from a branch</em>를 선택하고 브랜치를 <code class="mono text-cyan-300">main</code> / 폴더 <code class="mono text-cyan-300">/ (root)</code>로 저장합니다.</li>
+            <li>배포된 <code class="mono text-cyan-300">https://&lt;사용자명&gt;.github.io/cansat-telemetry/</code> 주소(HTTPS)를 Chrome 또는 Edge에서 열고 <strong>시리얼 연결</strong>을 누릅니다.</li>
+          </ol>
+        </div>
+
+        <!-- Arduino Nano Sketch -->
+        <div class="space-y-2">
+          <div class="flex items-center justify-between">
+            <h3 class="text-sm font-bold text-cyan-300">2. 아두이노 나노 텔레메트리 송신 스케치 (CSV 20필드)</h3>
+            <button id="btnCopySketch" type="button" class="px-3 py-1 rounded-lg text-xs font-semibold bg-cyan-500 hover:bg-cyan-400 text-slate-950 transition cursor-pointer">
+              스케치 복사
+            </button>
+          </div>
+          <pre id="arduinoSketchCode" class="rounded-xl bg-void border border-line p-3.5 mono text-[11px] text-cyan-100 overflow-x-auto leading-relaxed">/* CanSat Telemetry Sender for Arduino Nano
+ * CSV Format:
+ * ALT,PRES,TEMP,AX,AY,AZ,GX,GY,GZ,ROLL,PITCH,YAW,LAT,LON,GPS_ALT,SAT,PM1,PM25,PM10,BATT_V
+ */
+#include &lt;Wire.h&gt;
+#include &lt;SoftwareSerial.h&gt;
+
+SoftwareSerial gpsSerial(3, 4);   // RX=D3, TX=D4 (GY-NEO6M)
+SoftwareSerial hc12Serial(5, 6);  // RX=D5, TX=D6 (HC-12)
+
+float groundPressure = 1013.25;
+float rollDeg = 0.0, pitchDeg = 0.0, yawDeg = 0.0;
+unsigned long lastMs = 0;
+
+void setup() {
+  Serial.begin(9600);
+  gpsSerial.begin(9600);
+  hc12Serial.begin(9600);
+  Wire.begin();
+
+  // MPU6050 wake up
+  Wire.beginTransmission(0x68);
+  Wire.write(0x6B);
+  Wire.write(0x00);
+  Wire.endTransmission();
+
+  lastMs = millis();
+}
+
+void loop() {
+  unsigned long now = millis();
+  float dt = (now - lastMs) / 1000.0f;
+  if (dt &lt;= 0.0f) dt = 0.05f;
+  lastMs = now;
+
+  // Read MPU6050 raw accelerometer &amp; gyroscope
+  Wire.beginTransmission(0x68);
+  Wire.write(0x3B);
+  Wire.endTransmission(false);
+  Wire.requestFrom(0x68, 14, true);
+
+  int16_t rawAx = Wire.read() &lt;&lt; 8 | Wire.read();
+  int16_t rawAy = Wire.read() &lt;&lt; 8 | Wire.read();
+  int16_t rawAz = Wire.read() &lt;&lt; 8 | Wire.read();
+  Wire.read(); Wire.read(); // skip temp
+  int16_t rawGx = Wire.read() &lt;&lt; 8 | Wire.read();
+  int16_t rawGy = Wire.read() &lt;&lt; 8 | Wire.read();
+  int16_t rawGz = Wire.read() &lt;&lt; 8 | Wire.read();
+
+  float axG = rawAx / 16384.0f;
+  float ayG = rawAy / 16384.0f;
+  float azG = rawAz / 16384.0f;
+  float gxDps = rawGx / 131.0f;
+  float gyDps = rawGy / 131.0f;
+  float gzDps = rawGz / 131.0f;
+
+  // Accelerometer tilt &amp; complementary filter
+  float accRoll = atan2(ayG, azG) * 57.2958f;
+  float accPitch = atan2(-axG, sqrt(ayG * ayG + azG * azG)) * 57.2958f;
+  rollDeg = 0.96f * (rollDeg + gxDps * dt) + 0.04f * accRoll;
+  pitchDeg = 0.96f * (pitchDeg + gyDps * dt) + 0.04f * accPitch;
+  yawDeg += gzDps * dt;
+
+  // Replace below with BMP280, TinyGPS++, PMS5003, and voltage divider readings
+  float altM = 0.0f;
+  float presHpa = groundPressure;
+  float tempC = 22.0f;
+  double lat = 37.566500;
+  double lon = 126.978000;
+  float gpsAlt = 42.0f;
+  int sats = 8;
+  float pm1 = 8.0f, pm25 = 14.0f, pm10 = 20.0f;
+  float battV = analogRead(A6) * (5.0f / 1023.0f) * 2.0f;
+
+  char line[256];
+  snprintf(
+    line, sizeof(line),
+    "%.2f,%.2f,%.2f,%.3f,%.3f,%.3f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.6f,%.6f,%.1f,%d,%.1f,%.1f,%.1f,%.2f",
+    altM, presHpa, tempC,
+    axG, ayG, azG,
+    gxDps, gyDps, gzDps,
+    rollDeg, pitchDeg, yawDeg,
+    lat, lon, gpsAlt, sats,
+    pm1, pm25, pm10, battV
+  );
+
+  Serial.println(line);
+  hc12Serial.println(line);
+  delay(100); // ~10 Hz telemetry
+}</pre>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- APPLICATION SCRIPT -->
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. STATE & CONSTANTS
+      // =========================================================================
+      const MAX_HISTORY = 120;
+      const MAX_TRAIL_POINTS = 600;
+      const MAX_LOG_LINES = 250;
+
+      const state = {
+        mode: 'flight', // 'flight' | 'demo'
+        paused: false,
+        simTime: 0,
+        lastTickMs: performance.now(),
+        packetCount: 0,
+        packetsInWindow: 0,
+        lastRateUpdateMs: performance.now(),
+        packetRateHz: 10.0,
+        lastPacketTs: '--:--:--.---',
+        serialConnected: false,
+        serialPort: null,
+        serialReader: null,
+        serialKeepReading: false,
+        serialPartialLine: '',
+        trailPoints: [], // { east, alt, north, phase }
+        history: {
+          alt: [],
+          pm25: [],
+          roll: [],
+          pitch: []
+        },
+        csvRows: [],
+        maxAlt: 0,
+        prevAlt: 0,
+        prevTime: 0,
+        climbRate: 0,
+        // Complementary filter state for external / raw IMU data
+        filteredRoll: 0,
+        filteredPitch: 0,
+        filteredYaw: 0,
+        lastImuMs: null,
+        // Latest telemetry frame
+        telemetry: {
+          phase: '대기',
+          alt: 0,
+          pres: 1013.25,
+          temp: 21.5,
+          ax: 0,
+          ay: 0,
+          az: 1,
+          gx: 0,
+          gy: 0,
+          gz: 0,
+          roll: 0,
+          pitch: 0,
+          yaw: 0,
+          lat: 37.566500,
+          lon: 126.978000,
+          gpsAlt: 42.0,
+          gpsSpeed: 0.0,
+          sat: 9,
+          pm1: 8.2,
+          pm25: 14.5,
+          pm10: 21.0,
+          battV: 4.12,
+          east: 0,
+          north: 0
+        }
+      };
+
+      // =========================================================================
+      // 2. DOM REFERENCES
+      // =========================================================================
+      const el = {
+        toastContainer: document.getElementById('toastContainer'),
+        phaseBadge: document.getElementById('phaseBadge'),
+        connBadge: document.getElementById('connBadge'),
+        connDot: document.getElementById('connDot'),
+        connText: document.getElementById('connText'),
+        btnSerialToggle: document.getElementById('btnSerialToggle'),
+        serialBtnIcon: document.getElementById('serialBtnIcon'),
+        serialBtnLabel: document.getElementById('serialBtnLabel'),
+        portNameDisplay: document.getElementById('portNameDisplay'),
+        baudSelect: document.getElementById('baudSelect'),
+        btnModeFlight: document.getElementById('btnModeFlight'),
+        btnModeDemo: document.getElementById('btnModeDemo'),
+        btnPauseToggle: document.getElementById('btnPauseToggle'),
+        pauseIcon: document.getElementById('pauseIcon'),
+        pauseLabel: document.getElementById('pauseLabel'),
+        btnRestartSim: document.getElementById('btnRestartSim'),
+        btnExportCsv: document.getElementById('btnExportCsv'),
+        btnOpenGuide: document.getElementById('btnOpenGuide'),
+        btnCloseGuide: document.getElementById('btnCloseGuide'),
+        guideModal: document.getElementById('guideModal'),
+        btnCopySketch: document.getElementById('btnCopySketch'),
+        arduinoSketchCode: document.getElementById('arduinoSketchCode'),
+        // 3D HUD
+        hudRoll: document.getElementById('hudRoll'),
+        hudPitch: document.getElementById('hudPitch'),
+        hudYaw: document.getElementById('hudYaw'),
+        hudAlt: document.getElementById('hudAlt'),
+        hudEast: document.getElementById('hudEast'),
+        hudNorth: document.getElementById('hudNorth'),
+        missionClock: document.getElementById('missionClock'),
+        trailCount: document.getElementById('trailCount'),
+        btnCamIso: document.getElementById('btnCamIso'),
+        btnCamTop: document.getElementById('btnCamTop'),
+        btnCamSide: document.getElementById('btnCamSide'),
+        btnClearTrail: document.getElementById('btnClearTrail'),
+        threeContainer: document.getElementById('threeContainer'),
+        threeCanvas: document.getElementById('threeCanvas'),
+        threeFallback: document.getElementById('threeFallback'),
+        // Telemetry cards
+        valAlt: document.getElementById('valAlt'),
+        valPres: document.getElementById('valPres'),
+        valTemp: document.getElementById('valTemp'),
+        valClimbRate: document.getElementById('valClimbRate'),
+        valMaxAlt: document.getElementById('valMaxAlt'),
+        valAccelG: document.getElementById('valAccelG'),
+        valGyro: document.getElementById('valGyro'),
+        valRpy: document.getElementById('valRpy'),
+        valGMag: document.getElementById('valGMag'),
+        gpsFixBadge: document.getElementById('gpsFixBadge'),
+        valLat: document.getElementById('valLat'),
+        valLon: document.getElementById('valLon'),
+        valGpsAltSpd: document.getElementById('valGpsAltSpd'),
+        valSat: document.getElementById('valSat'),
+        pmAirGrade: document.getElementById('pmAirGrade'),
+        valPm1: document.getElementById('valPm1'),
+        valPm25: document.getElementById('valPm25'),
+        valPm10: document.getElementById('valPm10'),
+        sourceBadge: document.getElementById('sourceBadge'),
+        valPacketRate: document.getElementById('valPacketRate'),
+        valPacketCount: document.getElementById('valPacketCount'),
+        valBattV: document.getElementById('valBattV'),
+        valBattPct: document.getElementById('valBattPct'),
+        battBar: document.getElementById('battBar'),
+        valLastTs: document.getElementById('valLastTs'),
+        // Charts
+        altChartCanvas: document.getElementById('altChartCanvas'),
+        pmAttChartCanvas: document.getElementById('pmAttChartCanvas'),
+        chartAltReadout: document.getElementById('chartAltReadout'),
+        chartPmReadout: document.getElementById('chartPmReadout'),
+        // Console
+        chkAutoScroll: document.getElementById('chkAutoScroll'),
+        btnInjectSample: document.getElementById('btnInjectSample'),
+        btnClearConsole: document.getElementById('btnClearConsole'),
+        serialConsole: document.getElementById('serialConsole'),
+        manualPacketForm: document.getElementById('manualPacketForm'),
+        manualPacketInput: document.getElementById('manualPacketInput')
+      };
+
+      // =========================================================================
+      // 3. TOAST NOTIFICATION HELPER (NON-BLOCKING)
+      // =========================================================================
+      function showToast(message, type = 'info') {
+        const colors = {
+          info: 'border-cyan-400/40 bg-panelAlt text-cyan-200',
+          success: 'border-emerald-400/40 bg-panelAlt text-emerald-200',
+          warn: 'border-amber-400/40 bg-panelAlt text-amber-200',
+          error: 'border-rose-400/40 bg-panelAlt text-rose-200'
+        };
+        const box = document.createElement('div');
+        box.className = `pointer-events-auto rounded-xl border px-3.5 py-2.5 text-xs font-medium shadow-xl transition-all ${colors[type] || colors.info}`;
+        box.textContent = message;
+        el.toastContainer.appendChild(box);
+        setTimeout(() => {
+          box.style.opacity = '0';
+          box.style.transform = 'translateY(-6px)';
+          setTimeout(() => box.remove(), 220);
+        }, 3400);
+      }
+
+      // =========================================================================
+      // 4. THREE.JS 3D CANSAT & TRAJECTORY VIEWPORT
+      // =========================================================================
+      const scene3D = {
+        scene: null,
+        camera: null,
+        renderer: null,
+        canSatGroup: null,
+        trailLine: null,
+        trailPositions: null,
+        currentMarker: null,
+        isPointerDown: false,
+        pointerButton: 0,
+        prevPointer: { x: 0, y: 0 },
+        spherical: { radius: 42, theta: Math.PI * 0.28, phi: Math.PI * 0.34 },
+        target: new THREE.Vector3(0, 6, 0),
+        ready: false
+      };
+
+      function initThreeViewport() {
+        if (window.__THREE_LOAD_FAILED__ || typeof THREE === 'undefined') {
+          el.threeFallback.classList.remove('hidden');
+          return;
+        }
+
+        try {
+          const width = el.threeContainer.clientWidth || 640;
+          const height = el.threeContainer.clientHeight || 480;
+
+          const scene = new THREE.Scene();
+          scene.background = new THREE.Color('#070d19');
+          scene.fog = new THREE.FogExp2('#070d19', 0.0085);
+
+          const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 400);
+          const renderer = new THREE.WebGLRenderer({
+            canvas: el.threeCanvas,
+            antialias: true,
+            powerPreference: 'high-performance'
+          });
+          renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+          renderer.setSize(width, height, false);
+          renderer.shadowMap.enabled = true;
+
+          // Lighting
+          const ambient = new THREE.AmbientLight(0x94a3b8, 0.9);
+          scene.add(ambient);
+
+          const dirLight = new THREE.DirectionalLight(0x67e8f9, 1.15);
+          dirLight.position.set(25, 45, 30);
+          dirLight.castShadow = true;
+          scene.add(dirLight);
+
+          const rimLight = new THREE.DirectionalLight(0xfbbf24, 0.55);
+          rimLight.position.set(-25, 15, -20);
+          scene.add(rimLight);
+
+          // Ground Spatial Grid & Reference Axes
+          const gridHelper = new THREE.GridHelper(120, 24, 0x1e3a5f, 0x111f36);
+          scene.add(gridHelper);
+
+          // World coordinate axes at origin (X=Red East, Y=Green Up, Z=Cyan North)
+          const originAxes = new THREE.AxesHelper(6);
+          scene.add(originAxes);
+
+          // Build CanSat Model Group
+          const canSatGroup = new THREE.Group();
+
+          // Cylindrical body (66mm x 115mm scaled cleanly)
+          const bodyRadius = 1.45;
+          const bodyHeight = 3.8;
+          const bodyGeo = new THREE.CylinderGeometry(bodyRadius, bodyRadius, bodyHeight, 32, 1, true);
+          const bodyMat = new THREE.MeshStandardMaterial({
+            color: 0x0f2942,
+            metalness: 0.55,
+            roughness: 0.3,
+            side: THREE.DoubleSide
+          });
+          const bodyMesh = new THREE.Mesh(bodyGeo, bodyMat);
+          canSatGroup.add(bodyMesh);
+
+          // Top & Bottom Structural Plates (Perfboard decks)
+          const plateGeo = new THREE.CylinderGeometry(bodyRadius * 0.98, bodyRadius * 0.98, 0.14, 28);
+          const plateMat = new THREE.MeshStandardMaterial({
+            color: 0x059669,
+            metalness: 0.25,
+            roughness: 0.55
+          });
+          const topDeck = new THREE.Mesh(plateGeo, plateMat);
+          topDeck.position.y = bodyHeight * 0.34;
+          const midDeck = new THREE.Mesh(plateGeo, plateMat);
+          midDeck.position.y = -bodyHeight * 0.08;
+          const botDeck = new THREE.Mesh(plateGeo, plateMat);
+          botDeck.position.y = -bodyHeight * 0.42;
+          canSatGroup.add(topDeck, midDeck, botDeck);
+
+          // 4 M3 Structural Struts / Threaded Rods
+          const strutGeo = new THREE.CylinderGeometry(0.06, 0.06, bodyHeight * 0.92, 10);
+          const strutMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.8, roughness: 0.25 });
+          for (let i = 0; i < 4; i++) {
+            const angle = (i * Math.PI) / 2 + Math.PI / 4;
+            const strut = new THREE.Mesh(strutGeo, strutMat);
+            strut.position.set(
+              Math.cos(angle) * (bodyRadius * 0.82),
+              0,
+              Math.sin(angle) * (bodyRadius * 0.82)
+            );
+            canSatGroup.add(strut);
+          }
+
+          // Sensor Bay Modules inside frame (MPU6050, BMP280, Battery/PM)
+          const imuBay = new THREE.Mesh(
+            new THREE.BoxGeometry(0.9, 0.35, 0.7),
+            new THREE.MeshStandardMaterial({ color: 0x22d3ee, emissive: 0x083344, roughness: 0.4 })
+          );
+          imuBay.position.set(0, bodyHeight * 0.44, 0.2);
+          canSatGroup.add(imuBay);
+
+          const sensorBay = new THREE.Mesh(
+            new THREE.BoxGeometry(1.1, 0.55, 0.95),
+            new THREE.MeshStandardMaterial({ color: 0x3b82f6, roughness: 0.45 })
+          );
+          sensorBay.position.set(0, bodyHeight * 0.13, -0.1);
+          canSatGroup.add(sensorBay);
+
+          // Parachute Shroud / Nose Cone on Top (+Y local)
+          const shroudGeo = new THREE.ConeGeometry(bodyRadius * 1.02, 1.35, 32);
+          const shroudMat = new THREE.MeshStandardMaterial({
+            color: 0xf59e0b,
+            metalness: 0.2,
+            roughness: 0.45
+          });
+          const shroudMesh = new THREE.Mesh(shroudGeo, shroudMat);
+          shroudMesh.position.y = bodyHeight * 0.5 + 0.67;
+          canSatGroup.add(shroudMesh);
+
+          // Body Axis Indicators (+X Red, +Y Green, +Z Cyan)
+          function makeAxisArrow(dirVec, colorHex, len) {
+            const dir = dirVec.clone().normalize();
+            return new THREE.ArrowHelper(dir, new THREE.Vector3(0, 0, 0), len, colorHex, 0.55, 0.32);
+          }
+          canSatGroup.add(makeAxisArrow(new THREE.Vector3(1, 0, 0), 0xfb7185, 3.3)); // Roll X
+          canSatGroup.add(makeAxisArrow(new THREE.Vector3(0, 1, 0), 0x34d399, 3.9)); // Up / Pitch Y
+          canSatGroup.add(makeAxisArrow(new THREE.Vector3(0, 0, 1), 0x22d3ee, 3.3)); // Yaw / Forward Z
+
+          scene.add(canSatGroup);
+
+          // 3D Flight Trajectory Line
+          const trailPositions = new Float32Array(MAX_TRAIL_POINTS * 3);
+          const trailGeo = new THREE.BufferGeometry();
+          trailGeo.setAttribute('position', new THREE.BufferAttribute(trailPositions, 3));
+          trailGeo.setDrawRange(0, 0);
+          const trailMat = new THREE.LineBasicMaterial({
+            color: 0xfbbf24,
+            linewidth: 2
+          });
+          const trailLine = new THREE.Line(trailGeo, trailMat);
+          scene.add(trailLine);
+
+          // Ground Projection Shadow Ring under CanSat
+          const groundRing = new THREE.Mesh(
+            new THREE.RingGeometry(0.45, 0.72, 24),
+            new THREE.MeshBasicMaterial({ color: 0x22d3ee, side: THREE.DoubleSide, transparent: true, opacity: 0.55 })
+          );
+          groundRing.rotation.x = -Math.PI / 2;
+          groundRing.position.y = 0.03;
+          scene.add(groundRing);
+
+          // Vertical Drop Line from CanSat to Ground Shadow
+          const dropGeo = new THREE.BufferGeometry().setFromPoints([
+            new THREE.Vector3(0, 0, 0),
+            new THREE.Vector3(0, 0, 0)
+          ]);
+          const dropLine = new THREE.Line(
+            dropGeo,
+            new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.35 })
+          );
+          scene.add(dropLine);
+
+          scene3D.scene = scene;
+          scene3D.camera = camera;
+          scene3D.renderer = renderer;
+          scene3D.canSatGroup = canSatGroup;
+          scene3D.trailLine = trailLine;
+          scene3D.trailPositions = trailPositions;
+          scene3D.groundRing = groundRing;
+          scene3D.dropLine = dropLine;
+          scene3D.ready = true;
+
+          updateCameraFromSpherical();
+          bindThreeInteractions();
+          resizeThreeViewport();
+        } catch (err) {
+          console.error('Three.js init error:', err);
+          el.threeFallback.classList.remove('hidden');
+        }
+      }
+
+      function updateCameraFromSpherical() {
+        if (!scene3D.ready) return;
+        const { radius, theta, phi } = scene3D.spherical;
+        const clampedPhi = Math.max(0.12, Math.min(Math.PI * 0.49, phi));
+        const x = scene3D.target.x + radius * Math.sin(clampedPhi) * Math.sin(theta);
+        const y = scene3D.target.y + radius * Math.cos(clampedPhi);
+        const z = scene3D.target.z + radius * Math.sin(clampedPhi) * Math.cos(theta);
+        scene3D.camera.position.set(x, y, z);
+        scene3D.camera.lookAt(scene3D.target);
+      }
+
+      function bindThreeInteractions() {
+        const canvas = el.threeCanvas;
+
+        canvas.addEventListener('pointerdown', (e) => {
+          scene3D.isPointerDown = true;
+          scene3D.pointerButton = e.button;
+          scene3D.prevPointer = { x: e.clientX, y: e.clientY };
+          canvas.setPointerCapture(e.pointerId);
+        });
+
+        canvas.addEventListener('pointermove', (e) => {
+          if (!scene3D.isPointerDown) return;
+          const dx = e.clientX - scene3D.prevPointer.x;
+          const dy = e.clientY - scene3D.prevPointer.y;
+          scene3D.prevPointer = { x: e.clientX, y: e.clientY };
+
+          if (scene3D.pointerButton === 2 || e.shiftKey) {
+            // Pan camera target
+            const panScale = scene3D.spherical.radius * 0.0018;
+            const right = new THREE.Vector3();
+            scene3D.camera.getWorldDirection(right);
+            right.cross(scene3D.camera.up).normalize();
+            scene3D.target.addScaledVector(right, -dx * panScale);
+            scene3D.target.y += dy * panScale;
+          } else {
+            // Orbit rotation
+            scene3D.spherical.theta -= dx * 0.008;
+            scene3D.spherical.phi -= dy * 0.008;
+          }
+          updateCameraFromSpherical();
+        });
+
+        const endPointer = (e) => {
+          scene3D.isPointerDown = false;
+          if (canvas.hasPointerCapture(e.pointerId)) {
+            canvas.releasePointerCapture(e.pointerId);
+          }
+        };
+        canvas.addEventListener('pointerup', endPointer);
+        canvas.addEventListener('pointercancel', endPointer);
+        canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+        canvas.addEventListener(
+          'wheel',
+          (e) => {
+            e.preventDefault();
+            scene3D.spherical.radius = Math.max(8, Math.min(130, scene3D.spherical.radius + e.deltaY * 0.03));
+            updateCameraFromSpherical();
+          },
+          { passive: false }
+        );
+
+        el.btnCamIso.addEventListener('click', () => {
+          scene3D.target.set(0, 7, 0);
+          scene3D.spherical = { radius: 42, theta: Math.PI * 0.28, phi: Math.PI * 0.34 };
+          updateCameraFromSpherical();
+        });
+
+        el.btnCamTop.addEventListener('click', () => {
+          scene3D.target.set(0, 4, 0);
+          scene3D.spherical = { radius: 46, theta: 0, phi: 0.14 };
+          updateCameraFromSpherical();
+        });
+
+        el.btnCamSide.addEventListener('click', () => {
+          scene3D.target.set(0, 8, 0);
+          scene3D.spherical = { radius: 44, theta: Math.PI * 0.5, phi: Math.PI * 0.43 };
+          updateCameraFromSpherical();
+        });
+
+        el.btnClearTrail.addEventListener('click', () => {
+          state.trailPoints = [];
+          syncTrailBuffer();
+          showToast('3D 궤적 데이터가 초기화되었습니다.', 'info');
+        });
+      }
+
+      function resizeThreeViewport() {
+        if (!scene3D.ready) return;
+        const w = el.threeContainer.clientWidth || 640;
+        const h = el.threeContainer.clientHeight || 480;
+        scene3D.camera.aspect = w / h;
+        scene3D.camera.updateProjectionMatrix();
+        scene3D.renderer.setSize(w, h, false);
+      }
+
+      function syncTrailBuffer() {
+        if (!scene3D.ready) return;
+        const count = Math.min(state.trailPoints.length, MAX_TRAIL_POINTS);
+        for (let i = 0; i < count; i++) {
+          const pt = state.trailPoints[i];
+          // Map East -> +X, Altitude -> +Y (scaled for clear 3D visualization), North -> -Z
+          scene3D.trailPositions[i * 3] = pt.east * 0.35;
+          scene3D.trailPositions[i * 3 + 1] = Math.max(0.2, pt.alt * 0.22);
+          scene3D.trailPositions[i * 3 + 2] = -pt.north * 0.35;
+        }
+        const attr = scene3D.trailLine.geometry.getAttribute('position');
+        attr.needsUpdate = true;
+        scene3D.trailLine.geometry.setDrawRange(0, count);
+        el.trailCount.textContent = String(count);
+      }
+
+      function renderThreeScene() {
+        if (!scene3D.ready) return;
+        const t = state.telemetry;
+        const visualY = Math.max(2.0, t.alt * 0.22 + 1.9);
+        const visualX = t.east * 0.35;
+        const visualZ = -t.north * 0.35;
+
+        scene3D.canSatGroup.position.set(visualX, visualY, visualZ);
+
+        // Convert Roll, Pitch, Yaw (deg -> rad) into Euler rotation (YXZ order for aerospace attitude)
+        const deg2rad = Math.PI / 180;
+        const euler = new THREE.Euler(
+          t.pitch * deg2rad,
+          t.yaw * deg2rad,
+          -t.roll * deg2rad,
+          'YXZ'
+        );
+        scene3D.canSatGroup.quaternion.setFromEuler(euler);
+
+        // Ground shadow ring & vertical drop guide
+        scene3D.groundRing.position.set(visualX, 0.03, visualZ);
+        const dropAttr = scene3D.dropLine.geometry.getAttribute('position');
+        dropAttr.setXYZ(0, visualX, 0.04, visualZ);
+        dropAttr.setXYZ(1, visualX, visualY - 1.8, visualZ);
+        dropAttr.needsUpdate = true;
+
+        scene3D.renderer.render(scene3D.scene, scene3D.camera);
+      }
+
+      // =========================================================================
+      // 5. FLIGHT SIMULATOR & DEMO GENERATOR
+      // =========================================================================
+      function resetSimulation() {
+        state.simTime = 0;
+        state.prevTime = 0;
+        state.prevAlt = 0;
+        state.climbRate = 0;
+        state.maxAlt = 0;
+        state.trailPoints = [];
+        state.history.alt = [];
+        state.history.pm25 = [];
+        state.history.roll = [];
+        state.history.pitch = [];
+        syncTrailBuffer();
+        showToast('비행 시뮬레이션이 초기화되었습니다.', 'info');
+      }
+
+      function stepSimulation(dt) {
+        state.simTime += dt;
+        const t = state.simTime;
+
+        // Flight cycle:
+        // 0..4s: 대기 (Pad Idle)
+        // 4..16s: 상승 (Ascent up to ~120m)
+        // 16..42s: 정점·낙하 (Apogee & Parachute Descent)
+        // >42s: 착지 (Landed Beacon)
+        let phase = '대기';
+        let alt = 0;
+        let east = 0;
+        let north = 0;
+        let roll = 0;
+        let pitch = 0;
+        let yaw = 0;
+        let ax = 0, ay = 0, az = 1.0;
+        let gx = 0, gy = 0, gz = 0;
+
+        if (state.mode === 'demo') {
+          phase = '데모 순항';
+          alt = 35 + Math.sin(t * 0.6) * 14;
+          east = Math.cos(t * 0.35) * 28;
+          north = Math.sin(t * 0.35) * 28;
+          roll = Math.sin(t * 1.3) * 18;
+          pitch = Math.cos(t * 1.1) * 14;
+          yaw = (t * 24) % 360;
+          ax = roll * 0.012;
+          ay = pitch * 0.012;
+          az = 1.0 + Math.sin(t * 2.0) * 0.08;
+          gx = Math.cos(t * 1.3) * 14;
+          gy = -Math.sin(t * 1.1) * 11;
+          gz = 24.0;
+        } else if (t < 4) {
+          phase = '대기';
+          alt = 0;
+          east = 0;
+          north = 0;
+          roll = Math.sin(t * 2.5) * 1.2;
+          pitch = Math.cos(t * 2.2) * 1.2;
+          yaw = 15;
+          az = 1.0;
+        } else if (t < 16) {
+          phase = '상승';
+          const u = (t - 4) / 12; // 0..1
+          alt = Math.pow(u, 1.15) * 120;
+          east = u * 24 + Math.sin(u * Math.PI) * 6;
+          north = u * 18;
+          roll = Math.sin(t * 4.5) * 16;
+          pitch = 18 + Math.cos(t * 3.5) * 8;
+          yaw = (t * 38) % 360;
+          ax = Math.sin(t * 4.5) * 0.25;
+          ay = 0.28;
+          az = 1.85;
+          gx = Math.cos(t * 4.5) * 45;
+          gy = -Math.sin(t * 3.5) * 22;
+          gz = 38;
+        } else if (t < 42) {
+          phase = '정점·낙하';
+          const u = (t - 16) / 26; // 0..1
+          alt = Math.max(0, 120 * (1 - Math.pow(u, 1.08)));
+          // Parachute gentle pendulum swing + wind drift
+          east = 24 + u * 46 + Math.sin(t * 1.8) * 5;
+          north = 18 + u * 34 + Math.cos(t * 1.6) * 5;
+          roll = Math.sin(t * 2.1) * 26;
+          pitch = -12 + Math.cos(t * 1.9) * 22;
+          yaw = (180 + t * 19) % 360;
+          ax = Math.sin(t * 2.1) * 0.32;
+          ay = Math.cos(t * 1.9) * 0.28;
+          az = 0.72 + Math.sin(t * 3.0) * 0.12;
+          gx = Math.cos(t * 2.1) * 32;
+          gy = -Math.sin(t * 1.9) * 28;
+          gz = 19;
+        } else {
+          phase = '착지';
+          alt = 0;
+          east = 70;
+          north = 52;
+          // Tilted slightly on ground after landing
+          roll = 14.5 + Math.sin(t * 6) * 0.4;
+          pitch = -9.2 + Math.cos(t * 6) * 0.4;
+          yaw = 245;
+          ax = 0.22;
+          ay = -0.15;
+          az = 0.96;
+        }
+
+        const dtSafe = Math.max(0.01, t - state.prevTime);
+        state.climbRate = (alt - state.prevAlt) / dtSafe;
+        state.prevAlt = alt;
+        state.prevTime = t;
+        if (alt > state.maxAlt) state.maxAlt = alt;
+
+        // Barometric pressure formula from altitude
+        const pres = 1013.25 * Math.pow(1 - alt / 44330.0, 5.255);
+        const temp = 22.0 - alt * 0.0065 + Math.sin(t * 0.2) * 0.3;
+
+        // GPS coordinates offset from Seoul base (37.566500, 126.978000)
+        const lat = 37.566500 + north / 111320.0;
+        const lon = 126.978000 + east / (111320.0 * Math.cos((37.5665 * Math.PI) / 180));
+        const gpsAlt = 42.0 + alt;
+        const gpsSpeed = phase === '착지' || phase === '대기' ? 0.0 : Math.hypot(state.climbRate, 4.2);
+        const sat = phase === '대기' ? 9 : Math.min(12, 8 + Math.floor((t % 10) / 3));
+
+        // Particulate matter realistic profile (slightly cleaner at higher altitude)
+        const altFactor = Math.max(0.45, 1 - alt / 260);
+        const pm25 = Number(((15.2 + Math.sin(t * 0.4) * 2.4) * altFactor).toFixed(1));
+        const pm1 = Number((pm25 * 0.58).toFixed(1));
+        const pm10 = Number((pm25 * 1.42).toFixed(1));
+
+        // Battery slow discharge curve (4.15V -> ~3.75V over simulated flight)
+        const battV = Number(Math.max(3.65, 4.15 - (t / 65) * 0.35).toFixed(2));
+
+        applyTelemetryPacket({
+          phase,
+          alt: Number(alt.toFixed(2)),
+          pres: Number(pres.toFixed(2)),
+          temp: Number(temp.toFixed(2)),
+          ax: Number(ax.toFixed(3)),
+          ay: Number(ay.toFixed(3)),
+          az: Number(az.toFixed(3)),
+          gx: Number(gx.toFixed(2)),
+          gy: Number(gy.toFixed(2)),
+          gz: Number(gz.toFixed(2)),
+          roll: Number(roll.toFixed(2)),
+          pitch: Number(pitch.toFixed(2)),
+          yaw: Number(yaw.toFixed(2)),
+          lat: Number(lat.toFixed(6)),
+          lon: Number(lon.toFixed(6)),
+          gpsAlt: Number(gpsAlt.toFixed(1)),
+          gpsSpeed: Number(gpsSpeed.toFixed(1)),
+          sat,
+          pm1,
+          pm25,
+          pm10,
+          battV,
+          east: Number(east.toFixed(2)),
+          north: Number(north.toFixed(2))
+        }, false);
+      }
+
+      // =========================================================================
+      // 6. TELEMETRY INGESTION, PARSING (CSV / JSON / NMEA) & UI UPDATE
+      // =========================================================================
+      function inferFlightPhase(alt, climbRate) {
+        if (alt < 1.2 && Math.abs(climbRate) < 0.8 && state.maxAlt < 5) return '대기';
+        if (climbRate > 1.2) return '상승';
+        if (alt > 2.0 && climbRate <= 1.2) return '정점·낙하';
+        if (state.maxAlt >= 5 && alt <= 2.0) return '착지';
+        return '대기';
+      }
+
+      function applyTelemetryPacket(pkt, fromSerial = false) {
+        const now = new Date();
+        const pad = (n, len = 2) => String(n).padStart(len, '0');
+        state.lastPacketTs = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}.${pad(now.getMilliseconds(), 3)}`;
+
+        // If Roll/Pitch/Yaw were not explicitly provided, fuse accelerometer + gyroscope with complementary filter
+        let roll = pkt.roll;
+        let pitch = pkt.pitch;
+        let yaw = pkt.yaw;
+
+        if ((roll === undefined || pitch === undefined) && pkt.ax !== undefined && pkt.ay !== undefined && pkt.az !== undefined) {
+          const nowMs = performance.now();
+          const dt = state.lastImuMs ? Math.min(0.25, Math.max(0.005, (nowMs - state.lastImuMs) / 1000)) : 0.05;
+          state.lastImuMs = nowMs;
+
+          const accRoll = (Math.atan2(pkt.ay, pkt.az) * 180) / Math.PI;
+          const accPitch = (Math.atan2(-pkt.ax, Math.hypot(pkt.ay, pkt.az)) * 180) / Math.PI;
+          const gx = pkt.gx || 0;
+          const gy = pkt.gy || 0;
+          const gz = pkt.gz || 0;
+
+          state.filteredRoll = 0.96 * (state.filteredRoll + gx * dt) + 0.04 * accRoll;
+          state.filteredPitch = 0.96 * (state.filteredPitch + gy * dt) + 0.04 * accPitch;
+          state.filteredYaw = (state.filteredYaw + gz * dt) % 360;
+
+          roll = pkt.roll !== undefined ? pkt.roll : state.filteredRoll;
+          pitch = pkt.pitch !== undefined ? pkt.pitch : state.filteredPitch;
+          yaw = pkt.yaw !== undefined ? pkt.yaw : state.filteredYaw;
+        }
+
+        const alt = Number(pkt.alt ?? state.telemetry.alt ?? 0);
+        if (alt > state.maxAlt) state.maxAlt = alt;
+
+        const east = pkt.east !== undefined
+          ? Number(pkt.east)
+          : (Number(pkt.lon ?? state.telemetry.lon) - 126.978000) * 111320 * Math.cos((37.5665 * Math.PI) / 180);
+        const north = pkt.north !== undefined
+          ? Number(pkt.north)
+          : (Number(pkt.lat ?? state.telemetry.lat) - 37.566500) * 111320;
+
+        const phase = pkt.phase || inferFlightPhase(alt, state.climbRate);
+
+        state.telemetry = {
+          phase,
+          alt,
+          pres: Number(pkt.pres ?? state.telemetry.pres ?? 1013.25),
+          temp: Number(pkt.temp ?? state.telemetry.temp ?? 21.5),
+          ax: Number(pkt.ax ?? 0),
+          ay: Number(pkt.ay ?? 0),
+          az: Number(pkt.az ?? 1),
+          gx: Number(pkt.gx ?? 0),
+          gy: Number(pkt.gy ?? 0),
+          gz: Number(pkt.gz ?? 0),
+          roll: Number(roll ?? 0),
+          pitch: Number(pitch ?? 0),
+          yaw: Number(yaw ?? 0),
+          lat: Number(pkt.lat ?? 37.5665),
+          lon: Number(pkt.lon ?? 126.978),
+          gpsAlt: Number(pkt.gpsAlt ?? alt + 42),
+          gpsSpeed: Number(pkt.gpsSpeed ?? 0),
+          sat: Number(pkt.sat ?? 8),
+          pm1: Number(pkt.pm1 ?? 8),
+          pm25: Number(pkt.pm25 ?? 14),
+          pm10: Number(pkt.pm10 ?? 20),
+          battV: Number(pkt.battV ?? 4.0),
+          east: Number(east.toFixed(2)),
+          north: Number(north.toFixed(2))
+        };
+
+        state.packetCount += 1;
+        state.packetsInWindow += 1;
+
+        // Append to rolling chart history
+        state.history.alt.push(state.telemetry.alt);
+        state.history.pm25.push(state.telemetry.pm25);
+        state.history.roll.push(state.telemetry.roll);
+        state.history.pitch.push(state.telemetry.pitch);
+        if (state.history.alt.length > MAX_HISTORY) {
+          state.history.alt.shift();
+          state.history.pm25.shift();
+          state.history.roll.shift();
+          state.history.pitch.shift();
+        }
+
+        // Append 3D trajectory point when moved or elevated
+        const lastPt = state.trailPoints[state.trailPoints.length - 1];
+        const distSq = lastPt
+          ? Math.pow(lastPt.east - state.telemetry.east, 2) +
+            Math.pow(lastPt.alt - state.telemetry.alt, 2) +
+            Math.pow(lastPt.north - state.telemetry.north, 2)
+          : 999;
+
+        if (distSq > 0.04 || state.trailPoints.length === 0) {
+          state.trailPoints.push({
+            east: state.telemetry.east,
+            alt: state.telemetry.alt,
+            north: state.telemetry.north,
+            phase: state.telemetry.phase
+          });
+          if (state.trailPoints.length > MAX_TRAIL_POINTS) {
+            state.trailPoints.shift();
+          }
+          syncTrailBuffer();
+        }
+
+        // Record CSV log row
+        state.csvRows.push([
+          state.lastPacketTs,
+          fromSerial ? 'SERIAL' : state.mode.toUpperCase(),
+          state.telemetry.phase,
+          state.telemetry.alt,
+          state.telemetry.pres,
+          state.telemetry.temp,
+          state.telemetry.ax,
+          state.telemetry.ay,
+          state.telemetry.az,
+          state.telemetry.gx,
+          state.telemetry.gy,
+          state.telemetry.gz,
+          state.telemetry.roll,
+          state.telemetry.pitch,
+          state.telemetry.yaw,
+          state.telemetry.lat,
+          state.telemetry.lon,
+          state.telemetry.gpsAlt,
+          state.telemetry.sat,
+          state.telemetry.pm1,
+          state.telemetry.pm25,
+          state.telemetry.pm10,
+          state.telemetry.battV
+        ]);
+
+        updateTelemetryUI();
+      }
+
+      function parseIncomingLine(rawLine) {
+        const line = rawLine.trim();
+        if (!line) return;
+        appendConsoleLine(line, 'rx');
+
+        // 1. Try JSON format
+        if (line.startsWith('{') && line.endsWith('}')) {
+          try {
+            const j = JSON.parse(line);
+            applyTelemetryPacket({
+              alt: j.alt ?? j.altitude,
+              pres: j.pres ?? j.pressure,
+              temp: j.temp ?? j.temperature,
+              ax: j.ax,
+              ay: j.ay,
+              az: j.az,
+              gx: j.gx,
+              gy: j.gy,
+              gz: j.gz,
+              roll: j.roll,
+              pitch: j.pitch,
+              yaw: j.yaw,
+              lat: j.lat,
+              lon: j.lon,
+              gpsAlt: j.gps_alt ?? j.gpsAlt,
+              sat: j.sat ?? j.sats,
+              pm1: j.pm1 ?? j.pm1_0,
+              pm25: j.pm25 ?? j.pm2_5,
+              pm10: j.pm10,
+              battV: j.batt_v ?? j.battV ?? j.vbat
+            }, true);
+            return;
+          } catch (_) {
+            // Fall through to CSV/NMEA
+          }
+        }
+
+        // 2. Try NMEA $GPGGA / $GNGGA sentence
+        if (line.startsWith('$GPGGA') || line.startsWith('$GNGGA')) {
+          const parts = line.split(',');
+          if (parts.length >= 10) {
+            const parseCoord = (val, hemi) => {
+              if (!val || !hemi) return undefined;
+              const degLen = hemi === 'N' || hemi === 'S' ? 2 : 3;
+              const deg = parseFloat(val.slice(0, degLen));
+              const min = parseFloat(val.slice(degLen));
+              if (Number.isNaN(deg) || Number.isNaN(min)) return undefined;
+              const dec = deg + min / 60;
+              return hemi === 'S' || hemi === 'W' ? -dec : dec;
+            };
+            const lat = parseCoord(parts[2], parts[3]);
+            const lon = parseCoord(parts[4], parts[5]);
+            const sat = parseInt(parts[7], 10);
+            const gpsAlt = parseFloat(parts[9]);
+            applyTelemetryPacket({
+              lat: Number.isNaN(lat) ? undefined : lat,
+              lon: Number.isNaN(lon) ? undefined : lon,
+              sat: Number.isNaN(sat) ? undefined : sat,
+              gpsAlt: Number.isNaN(gpsAlt) ? undefined : gpsAlt,
+              alt: Number.isNaN(gpsAlt) ? undefined : Math.max(0, gpsAlt - 42)
+            }, true);
+          }
+          return;
+        }
+
+        // 3. Standard CSV 20-field format:
+        // ALT,PRES,TEMP,AX,AY,AZ,GX,GY,GZ,ROLL,PITCH,YAW,LAT,LON,GPS_ALT,SAT,PM1,PM25,PM10,BATT_V
+        const cols = line.split(',').map((s) => parseFloat(s.trim()));
+        if (cols.length >= 4 && !Number.isNaN(cols[0])) {
+          const num = (idx) => (idx < cols.length && !Number.isNaN(cols[idx]) ? cols[idx] : undefined);
+          applyTelemetryPacket({
+            alt: num(0),
+            pres: num(1),
+            temp: num(2),
+            ax: num(3),
+            ay: num(4),
+            az: num(5),
+            gx: num(6),
+            gy: num(7),
+            gz: num(8),
+            roll: num(9),
+            pitch: num(10),
+            yaw: num(11),
+            lat: num(12),
+            lon: num(13),
+            gpsAlt: num(14),
+            sat: num(15),
+            pm1: num(16),
+            pm25: num(17),
+            pm10: num(18),
+            battV: num(19)
+          }, true);
+        }
+      }
+
+      function updateTelemetryUI() {
+        const t = state.telemetry;
+
+        // Phase Badge styling
+        const phaseStyles = {
+          '대기': 'bg-slate-800/90 text-slate-200 border-slate-500/60',
+          '상승': 'bg-cyan-500/20 text-cyan-200 border-cyan-400/60',
+          '정점·낙하': 'bg-amber-500/20 text-amber-200 border-amber-400/60',
+          '착지': 'bg-emerald-500/20 text-emerald-200 border-emerald-400/60',
+          '데모 순항': 'bg-indigo-500/20 text-indigo-200 border-indigo-400/60'
+        };
+        el.phaseBadge.textContent = t.phase;
+        el.phaseBadge.className = `px-2 py-0.5 rounded-full text-[11px] font-semibold border ${phaseStyles[t.phase] || phaseStyles['대기']}`;
+
+        // 3D HUD
+        el.hudRoll.textContent = `${t.roll.toFixed(1)}°`;
+        el.hudPitch.textContent = `${t.pitch.toFixed(1)}°`;
+        el.hudYaw.textContent = `${t.yaw.toFixed(1)}°`;
+        el.hudAlt.textContent = `${t.alt.toFixed(1)} m`;
+        el.hudEast.textContent = `${t.east.toFixed(1)} m`;
+        el.hudNorth.textContent = `${t.north.toFixed(1)} m`;
+
+        // Mission Clock
+        const mins = Math.floor(state.simTime / 60);
+        const secs = state.simTime % 60;
+        el.missionClock.textContent = `${String(mins).padStart(2, '0')}:${secs.toFixed(1).padStart(4, '0')}`;
+
+        // BMP280
+        el.valAlt.innerHTML = `${t.alt.toFixed(1)}<span class="text-xs text-slate-400 ml-0.5">m</span>`;
+        el.valPres.innerHTML = `${t.pres.toFixed(1)}<span class="text-[10px] text-slate-400 ml-0.5">hPa</span>`;
+        el.valTemp.innerHTML = `${t.temp.toFixed(1)}<span class="text-[10px] text-slate-400 ml-0.5">°C</span>`;
+        el.valClimbRate.textContent = `${state.climbRate >= 0 ? '+' : ''}${state.climbRate.toFixed(1)} m/s`;
+        el.valMaxAlt.textContent = `${state.maxAlt.toFixed(1)} m`;
+
+        // MPU6050
+        el.valAccelG.textContent = `X:${t.ax.toFixed(2)} Y:${t.ay.toFixed(2)} Z:${t.az.toFixed(2)}`;
+        el.valGyro.textContent = `X:${t.gx.toFixed(1)} Y:${t.gy.toFixed(1)} Z:${t.gz.toFixed(1)}`;
+        el.valRpy.textContent = `${t.roll.toFixed(1)}° / ${t.pitch.toFixed(1)}° / ${t.yaw.toFixed(1)}°`;
+        const gMag = Math.hypot(t.ax, t.ay, t.az);
+        el.valGMag.textContent = `${gMag.toFixed(2)} G (${(gMag * 9.80665).toFixed(2)} m/s²)`;
+
+        // GPS
+        el.valLat.textContent = `${t.lat.toFixed(6)}°`;
+        el.valLon.textContent = `${t.lon.toFixed(6)}°`;
+        el.valGpsAltSpd.textContent = `${t.gpsAlt.toFixed(1)} m · ${t.gpsSpeed.toFixed(1)} m/s`;
+        el.valSat.textContent = `${String(t.sat).padStart(2, '0')} SATS`;
+        if (t.sat >= 4) {
+          el.gpsFixBadge.textContent = '3D FIX';
+          el.gpsFixBadge.className = 'text-[11px] mono px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30';
+        } else {
+          el.gpsFixBadge.textContent = 'SEARCHING';
+          el.gpsFixBadge.className = 'text-[11px] mono px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30';
+        }
+
+        // Particulate Matter
+        el.valPm1.textContent = t.pm1.toFixed(1);
+        el.valPm25.textContent = t.pm25.toFixed(1);
+        el.valPm10.textContent = t.pm10.toFixed(1);
+        let gradeText = '좋음';
+        let gradeClass = 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30';
+        if (t.pm25 > 75) {
+          gradeText = '매우나쁨';
+          gradeClass = 'bg-rose-500/15 text-rose-300 border-rose-500/30';
+        } else if (t.pm25 > 35) {
+          gradeText = '나쁨';
+          gradeClass = 'bg-amber-500/15 text-amber-300 border-amber-500/30';
+        } else if (t.pm25 > 15) {
+          gradeText = '보통';
+          gradeClass = 'bg-sky-500/15 text-sky-300 border-sky-500/30';
+        }
+        el.pmAirGrade.textContent = gradeText;
+        el.pmAirGrade.className = `text-[11px] mono px-2 py-0.5 rounded border ${gradeClass}`;
+
+        // Battery & Link
+        const pct = Math.max(0, Math.min(100, Math.round(((t.battV - 3.3) / (4.2 - 3.3)) * 100)));
+        el.valBattV.textContent = t.battV.toFixed(2);
+        el.valBattPct.textContent = `${pct}%`;
+        el.battBar.style.width = `${pct}%`;
+        if (pct < 25) {
+          el.battBar.className = 'h-full bg-gradient-to-r from-rose-500 to-amber-400 transition-all duration-300';
+        } else {
+          el.battBar.className = 'h-full bg-gradient-to-r from-emerald-400 to-cyan-400 transition-all duration-300';
+        }
+
+        el.valPacketRate.textContent = `${state.packetRateHz.toFixed(1)} Hz`;
+        el.valPacketCount.textContent = String(state.packetCount);
+        el.valLastTs.textContent = state.lastPacketTs;
+        el.chartAltReadout.textContent = `${t.alt.toFixed(1)} m`;
+        el.chartPmReadout.textContent = `PM2.5: ${t.pm25.toFixed(1)} · R:${t.roll.toFixed(0)}° P:${t.pitch.toFixed(0)}°`;
+      }
+
+      // =========================================================================
+      // 7. LIVE CANVAS CHARTS (ALTITUDE & PM2.5 / ATTITUDE)
+      // =========================================================================
+      function drawLineSeries(ctx, w, h, pad, series, minVal, maxVal, color) {
+        if (series.length < 2) return;
+        const span = Math.max(1e-6, maxVal - minVal);
+        const plotW = w - pad.left - pad.right;
+        const plotH = h - pad.top - pad.bottom;
+
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        for (let i = 0; i < series.length; i++) {
+          const x = pad.left + (i / (MAX_HISTORY - 1)) * plotW;
+          const norm = (series[i] - minVal) / span;
+          const y = pad.top + plotH - Math.max(0, Math.min(1, norm)) * plotH;
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      function drawGridAndLabels(ctx, w, h, pad, minVal, maxVal, unit) {
+        const plotW = w - pad.left - pad.right;
+        const plotH = h - pad.top - pad.bottom;
+
+        ctx.clearRect(0, 0, w, h);
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.12)';
+        ctx.lineWidth = 1;
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '10px "JetBrains Mono", monospace';
+
+        const rows = 4;
+        for (let r = 0; r <= rows; r++) {
+          const frac = r / rows;
+          const y = pad.top + frac * plotH;
+          ctx.beginPath();
+          ctx.moveTo(pad.left, y);
+          ctx.lineTo(pad.left + plotW, y);
+          ctx.stroke();
+
+          const val = maxVal - frac * (maxVal - minVal);
+          ctx.fillText(`${val.toFixed(0)}${unit}`, 4, y + 3);
+        }
+      }
+
+      function renderCharts() {
+        // Resize canvases smoothly to container
+        [el.altChartCanvas, el.pmAttChartCanvas].forEach((c) => {
+          const rect = c.getBoundingClientRect();
+          const dpr = Math.min(window.devicePixelRatio || 1, 2);
+          const targetW = Math.max(120, Math.floor(rect.width * dpr));
+          const targetH = Math.max(80, Math.floor(rect.height * dpr));
+          if (c.width !== targetW || c.height !== targetH) {
+            c.width = targetW;
+            c.height = targetH;
+          }
+        });
+
+        // 1. Altitude Chart
+        const altCtx = el.altChartCanvas.getContext('2d');
+        const aw = el.altChartCanvas.width;
+        const ah = el.altChartCanvas.height;
+        const pad = { top: 10, right: 10, bottom: 12, left: 44 };
+        const altMax = Math.max(25, Math.ceil(Math.max(state.maxAlt, ...state.history.alt, 10) * 1.15));
+        drawGridAndLabels(altCtx, aw, ah, pad, 0, altMax, 'm');
+
+        // Area fill under altitude
+        if (state.history.alt.length > 1) {
+          const plotW = aw - pad.left - pad.right;
+          const plotH = ah - pad.top - pad.bottom;
+          altCtx.save();
+          const grad = altCtx.createLinearGradient(0, pad.top, 0, pad.top + plotH);
+          grad.addColorStop(0, 'rgba(34, 211, 238, 0.28)');
+          grad.addColorStop(1, 'rgba(34, 211, 238, 0.0)');
+          altCtx.fillStyle = grad;
+          altCtx.beginPath();
+          for (let i = 0; i < state.history.alt.length; i++) {
+            const x = pad.left + (i / (MAX_HISTORY - 1)) * plotW;
+            const y = pad.top + plotH - Math.max(0, Math.min(1, state.history.alt[i] / altMax)) * plotH;
+            if (i === 0) altCtx.moveTo(x, y);
+            else altCtx.lineTo(x, y);
+          }
+          const lastX = pad.left + ((state.history.alt.length - 1) / (MAX_HISTORY - 1)) * plotW;
+          altCtx.lineTo(lastX, pad.top + plotH);
+          altCtx.lineTo(pad.left, pad.top + plotH);
+          altCtx.closePath();
+          altCtx.fill();
+          altCtx.restore();
+        }
+        drawLineSeries(altCtx, aw, ah, pad, state.history.alt, 0, altMax, '#22d3ee');
+
+        // 2. PM2.5 & Roll/Pitch Chart (-45..+60 scale for unified view)
+        const pmCtx = el.pmAttChartCanvas.getContext('2d');
+        const pw = el.pmAttChartCanvas.width;
+        const ph = el.pmAttChartCanvas.height;
+        const minUnified = -40;
+        const maxUnified = Math.max(60, Math.ceil(Math.max(...state.history.pm25, 25) * 1.2));
+        drawGridAndLabels(pmCtx, pw, ph, pad, minUnified, maxUnified, '');
+        drawLineSeries(pmCtx, pw, ph, pad, state.history.pm25, minUnified, maxUnified, '#fbbf24');
+        drawLineSeries(pmCtx, pw, ph, pad, state.history.roll, minUnified, maxUnified, '#fb7185');
+        drawLineSeries(pmCtx, pw, ph, pad, state.history.pitch, minUnified, maxUnified, '#34d399');
+      }
+
+      // =========================================================================
+      // 8. WEB SERIAL API INTEGRATION (CHROME / EDGE HTTPS OR LOCALHOST)
+      // =========================================================================
+      function appendConsoleLine(text, kind = 'info') {
+        const div = document.createElement('div');
+        const map = {
+          rx: 'text-slate-200',
+          sys: 'text-cyan-400',
+          warn: 'text-amber-300',
+          err: 'text-rose-400',
+          info: 'text-slate-400'
+        };
+        div.className = map[kind] || map.info;
+        div.textContent = `[${state.lastPacketTs || 'SYS'}] ${text}`;
+        el.serialConsole.appendChild(div);
+        while (el.serialConsole.childElementCount > MAX_LOG_LINES) {
+          el.serialConsole.removeChild(el.serialConsole.firstChild);
+        }
+        if (el.chkAutoScroll.checked) {
+          el.serialConsole.scrollTop = el.serialConsole.scrollHeight;
+        }
+      }
+
+      function setConnectionUi(connected, labelText = '') {
+        state.serialConnected = connected;
+        if (connected) {
+          el.serialBtnIcon.textContent = '⏹';
+          el.serialBtnLabel.textContent = '연결 해제';
+          el.btnSerialToggle.className =
+            'px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-500 hover:bg-rose-400 text-white transition flex items-center gap-1.5 cursor-pointer';
+          el.connBadge.className =
+            'flex items-center gap-2 px-2.5 py-1 rounded-full text-xs font-mono border border-emerald-400/40 bg-emerald-500/15 text-emerald-300';
+          el.connDot.className = 'h-2 w-2 rounded-full bg-emerald-400';
+          el.connText.textContent = 'SERIAL LIVE';
+          el.portNameDisplay.textContent = labelText || 'USB SERIAL';
+          el.sourceBadge.textContent = 'WEB SERIAL';
+          el.sourceBadge.className =
+            'text-[11px] mono px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-400/40';
+        } else {
+          el.serialBtnIcon.textContent = '🔌';
+          el.serialBtnLabel.textContent = '시리얼 연결';
+          el.btnSerialToggle.className =
+            'px-3 py-1.5 rounded-lg text-xs font-semibold bg-cyan-500 hover:bg-cyan-400 text-slate-950 transition shadow-[0_0_15px_rgba(34,211,238,0.28)] flex items-center gap-1.5 cursor-pointer';
+          el.connBadge.className =
+            'hidden md:flex items-center gap-2 px-2.5 py-1 rounded-full text-xs font-mono border border-amber-500/30 bg-amber-500/10 text-amber-300';
+          el.connDot.className = 'h-2 w-2 rounded-full bg-amber-400 animate-pulse';
+          el.connText.textContent = 'SIMULATION ACTIVE';
+          el.portNameDisplay.textContent = 'NONE (SIM)';
+          el.sourceBadge.textContent = state.mode === 'flight' ? 'FLIGHT SIM' : 'DEMO DATA';
+          el.sourceBadge.className =
+            'text-[11px] mono px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30';
+        }
+      }
+
+      async function readSerialLoop() {
+        const decoder = new TextDecoder();
+        while (state.serialPort && state.serialPort.readable && state.serialKeepReading) {
+          try {
+            state.serialReader = state.serialPort.readable.getReader();
+            while (state.serialKeepReading) {
+              const { value, done } = await state.serialReader.read();
+              if (done) break;
+              if (value) {
+                state.serialPartialLine += decoder.decode(value, { stream: true });
+                const parts = state.serialPartialLine.split(/\r?\n/);
+                state.serialPartialLine = parts.pop() || '';
+                for (const line of parts) {
+                  if (!state.paused) {
+                    parseIncomingLine(line);
+                  }
+                }
+              }
+            }
+          } catch (readErr) {
+            if (state.serialKeepReading) {
+              appendConsoleLine(`시리얼 읽기 오류: ${readErr.message}`, 'err');
+            }
+          } finally {
+            if (state.serialReader) {
+              try {
+                state.serialReader.releaseLock();
+              } catch (_) {}
+              state.serialReader = null;
+            }
+          }
+        }
+      }
+
+      async function connectSerialPort() {
+        if (!('serial' in navigator)) {
+          showToast('이 브라우저는 Web Serial API를 지원하지 않습니다. Chrome 또는 Edge를 사용해 주세요.', 'warn');
+          appendConsoleLine('Web Serial API 미지원 브라우저입니다. (HTTPS 또는 localhost의 Chrome/Edge 권장)', 'warn');
+          return;
+        }
+
+        if (!window.isSecureContext) {
+          showToast('Web Serial은 HTTPS 또는 localhost 환경에서만 동작합니다. GitHub Pages 주소를 확인하세요.', 'warn');
+          appendConsoleLine('보안 컨텍스트(HTTPS / localhost)가 아닙니다.', 'warn');
+          return;
+        }
+
+        try {
+          const port = await navigator.serial.requestPort();
+          const baudRate = parseInt(el.baudSelect.value, 10) || 9600;
+          await port.open({ baudRate });
+
+          state.serialPort = port;
+          state.serialKeepReading = true;
+          state.serialPartialLine = '';
+          const info = port.getInfo ? port.getInfo() : {};
+          const vidPid = info.usbVendorId ? `VID:0x${info.usbVendorId.toString(16)}` : 'USB-UART';
+          setConnectionUi(true, `${vidPid} @${baudRate}`);
+          appendConsoleLine(`아두이노 나노 연결됨 (${vidPid}, ${baudRate} bps). 실시간 패킷 대기 중...`, 'sys');
+          showToast('시리얼 포트가 연결되었습니다.', 'success');
+
+          readSerialLoop();
+        } catch (err) {
+          if (err && err.name === 'NotFoundError') {
+            showToast('선택된 시리얼 포트가 없습니다.', 'info');
+          } else {
+            showToast(`시리얼 연결 실패: ${err.message || err}`, 'error');
+            appendConsoleLine(`연결 오류: ${err.message || err}`, 'err');
+          }
+        }
+      }
+
+      async function disconnectSerialPort() {
+        state.serialKeepReading = false;
+        try {
+          if (state.serialReader) {
+            await state.serialReader.cancel();
+          }
+        } catch (_) {}
+        try {
+          if (state.serialPort) {
+            await state.serialPort.close();
+          }
+        } catch (_) {}
+        state.serialPort = null;
+        setConnectionUi(false);
+        appendConsoleLine('시리얼 연결이 해제되었습니다. 시뮬레이션 모드로 복귀합니다.', 'sys');
+        showToast('시리얼 연결이 해제되었습니다.', 'info');
+      }
+
+      // =========================================================================
+      // 9. CSV EXPORT, CLIPBOARD & EVENT LISTENERS
+      // =========================================================================
+      function exportCsvLog() {
+        if (!state.csvRows.length) {
+          showToast('내보낼 텔레메트리 로그가 아직 없습니다.', 'warn');
+          return;
+        }
+        const headers = [
+          'TIMESTAMP', 'SOURCE', 'PHASE', 'ALT_M', 'PRES_HPA', 'TEMP_C',
+          'AX_G', 'AY_G', 'AZ_G', 'GX_DPS', 'GY_DPS', 'GZ_DPS',
+          'ROLL_DEG', 'PITCH_DEG', 'YAW_DEG', 'LAT', 'LON', 'GPS_ALT_M',
+          'SATS', 'PM1_0', 'PM2_5', 'PM10', 'BATT_V'
+        ];
+        const csvContent = [headers.join(','), ...state.csvRows.map((r) => r.join(','))].join('\n');
+        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `cansat_telemetry_${Date.now()}.csv`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        showToast(`CSV 로그 ${state.csvRows.length}건을 저장했습니다.`, 'success');
+      }
+
+      function bindUiEvents() {
+        el.btnSerialToggle.addEventListener('click', () => {
+          if (state.serialConnected) disconnectSerialPort();
+          else connectSerialPort();
+        });
+
+        el.btnModeFlight.addEventListener('click', () => {
+          state.mode = 'flight';
+          el.btnModeFlight.className =
+            'px-2.5 py-1 rounded-md font-medium bg-cyan-500/20 text-cyan-300 border border-cyan-400/40 transition cursor-pointer';
+          el.btnModeDemo.className =
+            'px-2.5 py-1 rounded-md font-medium text-slate-400 hover:text-slate-200 border border-transparent transition cursor-pointer';
+          if (!state.serialConnected) setConnectionUi(false);
+          resetSimulation();
+        });
+
+        el.btnModeDemo.addEventListener('click', () => {
+          state.mode = 'demo';
+          el.btnModeDemo.className =
+            'px-2.5 py-1 rounded-md font-medium bg-cyan-500/20 text-cyan-300 border border-cyan-400/40 transition cursor-pointer';
+          el.btnModeFlight.className =
+            'px-2.5 py-1 rounded-md font-medium text-slate-400 hover:text-slate-200 border border-transparent transition cursor-pointer';
+          if (!state.serialConnected) setConnectionUi(false);
+          showToast('데모 데이터 모드로 전환했습니다.', 'info');
+        });
+
+        el.btnPauseToggle.addEventListener('click', () => {
+          state.paused = !state.paused;
+          state.lastTickMs = performance.now();
+          if (state.paused) {
+            el.pauseIcon.textContent = '▶';
+            el.pauseLabel.textContent = '재개';
+            el.btnPauseToggle.className =
+              'px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/50 text-amber-200 transition flex items-center gap-1 cursor-pointer';
+          } else {
+            el.pauseIcon.textContent = '⏸';
+            el.pauseLabel.textContent = '일시정지';
+            el.btnPauseToggle.className =
+              'px-2.5 py-1.5 rounded-lg text-xs font-medium bg-panelAlt hover:bg-slate-800 border border-line text-slate-200 transition flex items-center gap-1 cursor-pointer';
+          }
+        });
+
+        el.btnRestartSim.addEventListener('click', resetSimulation);
+        el.btnExportCsv.addEventListener('click', exportCsvLog);
+
+        el.btnOpenGuide.addEventListener('click', () => {
+          el.guideModal.classList.remove('hidden');
+          el.guideModal.classList.add('flex');
+        });
+
+        el.btnCloseGuide.addEventListener('click', () => {
+          el.guideModal.classList.add('hidden');
+          el.guideModal.classList.remove('flex');
+        });
+
+        el.guideModal.addEventListener('click', (e) => {
+          if (e.target === el.guideModal) {
+            el.guideModal.classList.add('hidden');
+            el.guideModal.classList.remove('flex');
+          }
+        });
+
+        el.btnCopySketch.addEventListener('click', () => {
+          const text = el.arduinoSketchCode.textContent || '';
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          document.body.appendChild(ta);
+          ta.select();
+          try {
+            document.execCommand('copy');
+            showToast('아두이노 나노 스케치가 클립보드에 복사되었습니다.', 'success');
+          } catch (_) {
+            showToast('복사에 실패했습니다. 코드를 직접 드래그해 복사해 주세요.', 'warn');
+          }
+          ta.remove();
+        });
+
+        el.btnInjectSample.addEventListener('click', () => {
+          const sample =
+            '88.4,1002.6,19.8,0.18,-0.22,0.94,12.4,-8.6,15.2,14.8,-11.3,128.5,37.567120,126.978640,130.4,10,6.4,11.2,16.5,3.98';
+          parseIncomingLine(sample);
+        });
+
+        el.btnClearConsole.addEventListener('click', () => {
+          el.serialConsole.innerHTML = '';
+        });
+
+        el.manualPacketForm.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const val = el.manualPacketInput.value.trim();
+          if (!val) {
+            showToast('파싱할 CSV, JSON 또는 NMEA 문자열을 입력해 주세요.', 'warn');
+            return;
+          }
+          parseIncomingLine(val);
+        });
+
+        window.addEventListener('resize', () => {
+          resizeThreeViewport();
+          renderCharts();
+        });
+      }
+
+      // =========================================================================
+      // 10. MAIN ANIMATION LOOP
+      // =========================================================================
+      function animateLoop(nowMs) {
+        const dt = Math.min(0.1, Math.max(0.001, (nowMs - state.lastTickMs) / 1000));
+        state.lastTickMs = nowMs;
+
+        // Calculate packet rate every 1 second
+        if (nowMs - state.lastRateUpdateMs >= 1000) {
+          const elapsedSec = (nowMs - state.lastRateUpdateMs) / 1000;
+          state.packetRateHz = state.packetsInWindow / elapsedSec;
+          state.packetsInWindow = 0;
+          state.lastRateUpdateMs = nowMs;
+          el.valPacketRate.textContent = `${state.packetRateHz.toFixed(1)} Hz`;
+        }
+
+        // Drive simulation when not paused and not receiving live Web Serial
+        if (!state.paused && !state.serialConnected) {
+          stepSimulation(dt);
+        }
+
+        renderThreeScene();
+        renderCharts();
+
+        requestAnimationFrame(animateLoop);
+      }
+
+      window.addEventListener('DOMContentLoaded', () => {
+        bindUiEvents();
+        initThreeViewport();
+        updateTelemetryUI();
+        requestAnimationFrame(animateLoop);
+      });
+    })();
+  </script>
+</body>
+</html>
